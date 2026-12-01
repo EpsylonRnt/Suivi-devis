@@ -165,7 +165,7 @@ textarea.field{resize:vertical;min-height:72px}
 .stats-head h2{margin:0;font-family:var(--title);font-size:16px;letter-spacing:.08em;text-transform:uppercase;color:var(--daniel-petrole)}
 .year{flex-direction:row;align-items:center;gap:8px}
 .year .field{width:auto}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px}
 .kpi{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--c);border-radius:var(--radius);padding:10px 12px;box-shadow:var(--shadow)}
 .kpi span{font-size:12.5px;color:var(--muted);display:block}
 .kpi b{font-family:var(--title);font-size:22px;color:var(--daniel-petrole);display:block;line-height:1.2}
@@ -191,7 +191,7 @@ textarea.field{resize:vertical;min-height:72px}
 .note{color:var(--muted);font-size:12.5px;margin:10px 0 0}
 
 /* Mobile */
-@media (max-width:980px){ #stats{grid-template-columns:repeat(3,1fr)} .kpis{grid-template-columns:repeat(2,1fr)} }
+@media (max-width:980px){ #stats{grid-template-columns:repeat(3,1fr)} .kpis{grid-template-columns:repeat(2,1fr)} .kpis .kpi:last-child{grid-column:1/-1} }
 @media (max-width:760px){
   .brand img{height:46px}
   .brand h1{font-size:14px}
@@ -274,12 +274,12 @@ textarea.field{resize:vertical;min-height:72px}
     </div>
     <div class="card">
       <table class="mtable">
-        <thead><tr><th>Mois</th><th class="num">Validés</th><th class="num">Vendu HT</th><th class="num">En attente</th><th class="num">Montant HT</th></tr></thead>
+        <thead><tr><th>Mois</th><th class="num">Validés</th><th class="num">Vendu HT</th><th class="num">Tonnes vendues</th><th class="num">En attente</th><th class="num">Montant HT</th></tr></thead>
         <tbody id="mBody"></tbody>
         <tfoot id="mFoot"></tfoot>
       </table>
     </div>
-    <p class="note">Les ventes sont comptées au mois de leur livraison (ou de leur validation si aucune date de livraison n'est saisie), les devis en attente au mois de leur émission. Les affaires perdues ne sont pas comptées.</p>
+    <p class="note">Les ventes sont comptées au mois de leur livraison (ou de leur validation si aucune date de livraison n'est saisie), les devis en attente au mois de leur émission. Les affaires perdues ne sont pas comptées. Les tonnes vendues sont lues dans le contenu des devis validés (« 17t », « 330 t », « 50t 0/31 + 70t 0/63 »…) ; les sacs, m³ et pièces ne sont pas comptés.</p>
   </div>
 
   <div id="viewDevis">
@@ -478,17 +478,27 @@ function niceMax(v){
 
 function donneesMensuelles(annee){
   var mois = [];
-  for(var i=0;i<12;i++) mois.push({vN:0,vM:0,aN:0,aM:0});
+  for(var i=0;i<12;i++) mois.push({vN:0,vM:0,vT:0,aN:0,aM:0});
   devis.forEach(function(x){
     // Vendu : mois de livraison (sinon de validation) ; en attente : mois d'émission du devis
     var d = parseD(x.statut==="valide" ? dateCA(x) : x.date);
     if(!d || d.getFullYear()!==annee) return;
     var m = mois[d.getMonth()], mt = +x.montant || 0;
-    if(x.statut==="valide"){ m.vN++; m.vM += mt; }
+    if(x.statut==="valide"){ m.vN++; m.vM += mt; m.vT += tonnes(x.contenu); }
     else if(actif(x)){ m.aN++; m.aM += mt; }
   });
   return mois;
 }
+
+// Tonnes lues dans le contenu du devis : "17t", "330 t", "8T", "12,5t", "3 tonnes"…
+// Les granulométries (0/31, 16/22) et les autres unités (sacs, m³) sont ignorées.
+function tonnes(s){
+  var re = /(^|[^\w.,\/])(\d+(?:[.,]\d+)?)\s?(?:tonnes?|t)(?![a-z0-9À-ſ])/gi, m, tot = 0;
+  s = String(s == null ? "" : s);
+  while((m = re.exec(s))) tot += parseFloat(m[2].replace(",", "."));
+  return Math.round(tot*10)/10;
+}
+function fmtT(n){ return (Math.round(n*10)/10).toLocaleString("fr-FR",{maximumFractionDigits:1})+" t"; }
 
 function dateCA(x){ return x.dateLivraison || dateValid(x); }
 function datePerte(x){
@@ -518,7 +528,7 @@ function renderMensuel(){
   $("#fAnnee").innerHTML = liste.map(function(a){ return '<option '+(a===anneeStats?"selected":"")+'>'+a+'</option>'; }).join("");
 
   var M = donneesMensuelles(anneeStats);
-  var tot = M.reduce(function(t,m){ t.vN+=m.vN; t.vM+=m.vM; t.aN+=m.aN; t.aM+=m.aM; return t; }, {vN:0,vM:0,aN:0,aM:0});
+  var tot = M.reduce(function(t,m){ t.vN+=m.vN; t.vM+=m.vM; t.vT+=m.vT; t.aN+=m.aN; t.aM+=m.aM; return t; }, {vN:0,vM:0,vT:0,aN:0,aM:0});
   var estAnneeCourante = anneeStats===today().getFullYear();
   var moisCourant = estAnneeCourante ? today().getMonth() : -1;
   var cur = moisCourant>=0 ? M[moisCourant] : null;
@@ -530,9 +540,11 @@ function renderMensuel(){
   if(cur){
     h += kpi("var(--c-vendu)", "Vendu en "+MOIS_LONG[moisCourant].toLowerCase(), eur(cur.vM), cur.vN+" devis validé"+(cur.vN>1?"s":""));
     h += kpi("var(--c-attente)", "En attente — "+MOIS_LONG[moisCourant].toLowerCase(), eur(cur.aM), cur.aN+" devis en cours");
+    h += kpi("var(--daniel-bleu)", "Tonnes vendues en "+MOIS_LONG[moisCourant].toLowerCase(), fmtT(cur.vT), fmtT(tot.vT)+" depuis janvier");
   } else {
     h += kpi("var(--c-vendu)", "Vendu moyen par mois", eur(tot.vM/12), "sur 12 mois");
     h += kpi("var(--daniel-bleu)", "Panier moyen vendu", tot.vN ? eur(tot.vM/tot.vN) : "—", "par devis validé");
+    h += kpi("var(--daniel-bleu)", "Tonnes vendues "+anneeStats, fmtT(tot.vT), "soit "+fmtT(tot.vT/12)+" par mois en moyenne");
   }
   $("#kpis").innerHTML = h;
 
@@ -569,10 +581,11 @@ function renderMensuel(){
   // Tableau
   function n(v){ return v ? v : '<span class="zero">0</span>'; }
   function e(v){ return v ? eur(v) : '<span class="zero">—</span>'; }
+  function t(v){ return v ? fmtT(v) : '<span class="zero">—</span>'; }
   $("#mBody").innerHTML = M.map(function(m,i){
-    return '<tr'+(i===moisCourant?' class="cur"':'')+'><td>'+MOIS_LONG[i]+'</td><td class="num">'+n(m.vN)+'</td><td class="num">'+e(m.vM)+'</td><td class="num">'+n(m.aN)+'</td><td class="num">'+e(m.aM)+'</td></tr>';
+    return '<tr'+(i===moisCourant?' class="cur"':'')+'><td>'+MOIS_LONG[i]+'</td><td class="num">'+n(m.vN)+'</td><td class="num">'+e(m.vM)+'</td><td class="num">'+t(m.vT)+'</td><td class="num">'+n(m.aN)+'</td><td class="num">'+e(m.aM)+'</td></tr>';
   }).join("");
-  $("#mFoot").innerHTML = '<tr><td>Total '+anneeStats+'</td><td class="num">'+tot.vN+'</td><td class="num">'+eur(tot.vM)+'</td><td class="num">'+tot.aN+'</td><td class="num">'+eur(tot.aM)+'</td></tr>';
+  $("#mFoot").innerHTML = '<tr><td>Total '+anneeStats+'</td><td class="num">'+tot.vN+'</td><td class="num">'+eur(tot.vM)+'</td><td class="num">'+fmtT(tot.vT)+'</td><td class="num">'+tot.aN+'</td><td class="num">'+eur(tot.aM)+'</td></tr>';
 }
 
 var rsT; window.addEventListener("resize", function(){ clearTimeout(rsT); rsT = setTimeout(function(){ if(vue==="stats") renderMensuel(); }, 150); });
@@ -587,6 +600,7 @@ $("#fAnnee").addEventListener("change", function(e){ anneeStats = +e.target.valu
     var M = JSON.parse(chart.dataset.json || "[]"), i = +r.dataset.m, m = M[i]; if(!m) return;
     tip.innerHTML = '<b>'+MOIS_LONG[i]+' '+anneeStats+'</b>'+
       '<div><span><i style="background:var(--c-vendu)"></i>Vendu ('+m.vN+')</span><strong>'+eur(m.vM)+'</strong></div>'+
+      '<div><span><i style="background:var(--daniel-bleu)"></i>Tonnes vendues</span><strong>'+fmtT(m.vT)+'</strong></div>'+
       '<div><span><i style="background:var(--c-attente)"></i>En attente ('+m.aN+')</span><strong>'+eur(m.aM)+'</strong></div>';
     tip.hidden = false;
     var cb = card.getBoundingClientRect(), x = e.clientX-cb.left+14, yy = e.clientY-cb.top+14;
